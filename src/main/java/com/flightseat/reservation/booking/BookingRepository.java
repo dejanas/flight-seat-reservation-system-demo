@@ -2,6 +2,7 @@ package com.flightseat.reservation.booking;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -26,6 +27,9 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 			""")
 	List<SeatOccupancy> countOccupiedSeatsOnUpcomingFlights(@Param("confirmed") BookingStatus confirmed,
 			@Param("held") BookingStatus held, @Param("now") Instant now);
+
+	@Query("select b.flight.id from Booking b where b.id = :id")
+	Optional<Long> findFlightIdById(@Param("id") Long id);
 
 	@Modifying(clearAutomatically = true)
 	@Query("""

@@ -5,7 +5,6 @@ import com.flightseat.reservation.flight.Flight;
 import com.flightseat.reservation.flight.FlightRepository;
 import com.flightseat.reservation.web.BookingResponse;
 import com.flightseat.reservation.web.CreateBookingRequest;
-import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,7 +24,6 @@ public class BookingService {
 	private final FlightRepository flightRepository;
 	private final BookingRepository bookingRepository;
 	private final Clock clock;
-	private final EntityManager entityManager;
 
 	@Transactional
 	public BookingResponse hold(long flightId, CreateBookingRequest request) {
@@ -83,12 +81,13 @@ public class BookingService {
 	}
 
 	private Booking lockedBooking(long bookingId) {
-		Booking booking = bookingRepository.findById(bookingId)
-			.orElseThrow(() -> ReservationException.notFound("Booking not found"));
-		flightRepository.findByIdForUpdate(booking.getFlight().getId())
+		long flightId = bookingRepository.findFlightIdById(bookingId)
+				.orElseThrow(() -> ReservationException.notFound("Booking not found"));
+		flightRepository.findByIdForUpdate(flightId)
 				.orElseThrow(() -> ReservationException.notFound("Flight not found"));
-		entityManager.refresh(booking);
-		return booking;
+		// Loaded only after the flight lock is held, so this read is already current.
+		return bookingRepository.findById(bookingId)
+				.orElseThrow(() -> ReservationException.notFound("Booking not found"));
 	}
 
 	private int getNextSeatNumber(Flight flight, Instant now) {
