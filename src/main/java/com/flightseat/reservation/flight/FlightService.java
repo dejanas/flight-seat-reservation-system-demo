@@ -67,10 +67,18 @@ public class FlightService {
 	}
 
 	private FlightResponse toResponse(Flight flight, int occupied) {
-		return new FlightResponse(flight.getId(), flight.getFlightNumber(), flight.getOriginAirport(), flight.getOriginCity(),
-				flight.getDestinationAirport(), flight.getDestinationCity(),
-				flight.getDeparture().atZone(flight.getOriginZone()).toOffsetDateTime(), flight.getOriginZone().getId(),
-				flight.getSeatCapacity(), flight.getSeatCapacity() - occupied);
+		return new FlightResponse(
+				flight.getId(),
+				flight.getFlightNumber(),
+				flight.getOriginAirport(),
+				flight.getOriginCity(),
+				flight.getDestinationAirport(),
+				flight.getDestinationCity(),
+				flight.getDeparture().atZone(flight.getOriginZone()).toOffsetDateTime(),
+				flight.getOriginZone().getId(),
+				flight.getSeatCapacity(),
+				flight.getSeatCapacity() - occupied
+			);
 	}
 
 	private static String flightNumber(CreateFlightRequest request) {
