@@ -36,7 +36,7 @@ Stop the container with Ctrl+C.
 
 ## Booking rules
 
-Bookings close 45 minutes before departure, in the origin airport's time zone. A new booking holds the lowest free seat for 15 minutes. The insert locks the flight row, so two requests cannot take the same seat. Confirming a hold does not apply the 45-minute cutoff again. Cancelling a held or confirmed booking frees the seat; a hold whose 15 minutes have passed can no longer be cancelled (409), whether or not the expiry job has run. A confirmed booking has no hold deadline (`holdExpiresAt` is `null`). Deleting a flight is refused while a held or confirmed booking remains.
+Bookings close 45 minutes before departure, in the origin airport's time zone. A new booking holds the lowest free seat for 15 minutes. The insert locks the flight row, so two requests cannot take the same seat. Confirming a hold does not apply the 45-minute cutoff again. Cancelling a held or confirmed booking frees the seat; a hold whose 15 minutes have passed can no longer be cancelled (409), whether or not the expiry job has run. Once the flight has departed, a confirmed booking can no longer be cancelled (409). A confirmed booking has no hold deadline (`holdExpiresAt` is `null`). Deleting a flight is refused while a held or confirmed booking remains.
 
 `/admin` routes are not authenticated. Validation failures are 400, unknown ids are 404, and rule violations are 409. Errors use `application/problem+json`.
 

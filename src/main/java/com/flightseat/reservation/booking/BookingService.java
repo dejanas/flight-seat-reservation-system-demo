@@ -77,6 +77,9 @@ public class BookingService {
 		if (booking.getStatus() != BookingStatus.HELD && booking.getStatus() != BookingStatus.CONFIRMED) {
 			throw ReservationException.conflict("Only a held or confirmed booking can be cancelled");
 		}
+		if (!now.isBefore(booking.getFlight().getDeparture())) {
+			throw ReservationException.conflict("The flight has already departed");
+		}
 		booking.cancel();
 	}
 

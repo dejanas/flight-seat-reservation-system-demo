@@ -314,6 +314,20 @@ class ReservationApiTest {
 	}
 
 	@Test
+	void refusesToCancelAConfirmedBookingOnceTheFlightHasDeparted() throws Exception {
+		long flightId = createFlight("EI515", 1);
+		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
+		confirm(bookingId).andExpect(status().isOk());
+
+		setClock(EVENING);
+
+		cancel(bookingId)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("The flight has already departed"));
+		assertEquals(BookingStatus.CONFIRMED, bookingStatus(bookingId));
+	}
+
+	@Test
 	void cancellingAnExpiredHoldIsRefusedBeforeAndAfterTheExpiryJob() throws Exception {
 		long flightId = createFlight("EI513", 1);
 		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
