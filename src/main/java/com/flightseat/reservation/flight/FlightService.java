@@ -41,6 +41,12 @@ public class FlightService {
 				.toList();
 	}
 
+	@Transactional(readOnly = true)
+	public FlightResponse get(long id) {
+		Flight flight = flightRepository.findById(id).orElseThrow(() -> ReservationException.notFound("Flight not found"));
+		return toResponse(flight, occupiedSeats(id, clock.instant()).size());
+	}
+
 	@Transactional
 	public FlightResponse create(CreateFlightRequest request) {
 		String flightNumber = flightNumber(request);

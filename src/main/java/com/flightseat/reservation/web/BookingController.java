@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,6 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class BookingController {
 
 	private final BookingService bookingService;
+
+	@GetMapping("/bookings/{id}")
+	@ApiResponse(responseCode = "200", description = "OK")
+	@ApiResponse(responseCode = "404", description = "Unknown booking",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	BookingResponse get(@PathVariable long id) {
+		return bookingService.get(id);
+	}
 
 	@PostMapping("/bookings/{id}/confirm")
 	@ApiResponse(responseCode = "200", description = "OK")

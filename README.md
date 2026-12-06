@@ -43,7 +43,9 @@ Bookings close 45 minutes before departure, in the origin airport's time zone. A
 ## Endpoints
 
 - `GET /flights` lists flights that have not departed. Optional filters: `date` (origin-local departure date), `origin`, `destination` (airport codes).
+- `GET /flights/{id}` returns one flight with its available seats, whether or not it has departed.
 - `POST /flights/{id}/bookings` holds a seat. Body: `passengerName`, `passengerEmail`.
+- `GET /bookings/{id}` returns one booking in any status.
 - `POST /bookings/{id}/confirm` confirms a hold.
 - `DELETE /bookings/{id}` cancels a held or confirmed booking.
 - `POST /admin/flights` creates a flight.

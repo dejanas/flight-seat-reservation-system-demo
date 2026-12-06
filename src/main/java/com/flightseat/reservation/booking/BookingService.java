@@ -47,6 +47,12 @@ public class BookingService {
 		return toResponse(booking);
 	}
 
+	@Transactional(readOnly = true)
+	public BookingResponse get(long bookingId) {
+		return toResponse(bookingRepository.findById(bookingId)
+			.orElseThrow(() -> ReservationException.notFound("Booking not found")));
+	}
+
 	@Transactional
 	public BookingResponse confirm(long bookingId) {
 		Booking booking = lockedBooking(bookingId);

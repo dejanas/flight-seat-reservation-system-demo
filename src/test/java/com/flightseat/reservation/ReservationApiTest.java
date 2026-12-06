@@ -30,6 +30,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -201,6 +202,31 @@ class ReservationApiTest {
 				.andExpect(responseExists("delete", "/bookings/{id}", "204"))
 				.andExpect(flightsListOmits("404"))
 				.andExpect(flightsListOmits("409"));
+	}
+
+	@Test
+	void locationHeadersPointAtReadableResources() throws Exception {
+		MvcResult created = postFlight("EI300", "DUB", "LHR", EVENING, "Europe/Dublin", 2)
+				.andExpect(status().isCreated())
+				.andReturn();
+		long flightId = ((Number) JsonPath.read(created.getResponse().getContentAsString(), "$.id")).longValue();
+		String flightLocation = location(created);
+		mockMvc.perform(get(flightLocation))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.flightNumber").value("EI300"))
+				.andExpect(jsonPath("$.seatsAvailable").value(2));
+
+		String bookingLocation = location(book(flightId, "ada@example.com")
+				.andExpect(status().isCreated())
+				.andReturn());
+		mockMvc.perform(get(bookingLocation))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("HELD"))
+				.andExpect(jsonPath("$.passengerEmail").value("ada@example.com"));
+		mockMvc.perform(get(flightLocation)).andExpect(jsonPath("$.seatsAvailable").value(1));
+
+		mockMvc.perform(get("/flights/{id}", 999_999)).andExpect(status().isNotFound());
+		mockMvc.perform(get("/bookings/{id}", 999_999)).andExpect(status().isNotFound());
 	}
 
 	@Test
@@ -509,6 +535,10 @@ class ReservationApiTest {
 
 	private static long bookingId(MvcResult result) throws Exception {
 		return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.id")).longValue();
+	}
+
+	private static String location(MvcResult result) {
+		return Objects.requireNonNull(result.getResponse().getHeader("Location"), "missing Location header");
 	}
 
 	private BookingStatus bookingStatus(long bookingId) {

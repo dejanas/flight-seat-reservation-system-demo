@@ -37,6 +37,15 @@ public class FlightController {
 		return flightService.list(date, origin, destination);
 	}
 
+	@GetMapping("/flights/{id}")
+	@ApiResponse(responseCode = "200", description = "OK")
+	@ApiResponse(responseCode = "404", description = "Unknown flight",
+			content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+					schema = @Schema(implementation = ProblemDetail.class)))
+	FlightResponse get(@PathVariable long id) {
+		return flightService.get(id);
+	}
+
 	@PostMapping("/flights/{id}/bookings")
 	@ApiResponse(responseCode = "201", description = "Created")
 	@ApiResponse(responseCode = "400", description = "Invalid request",
