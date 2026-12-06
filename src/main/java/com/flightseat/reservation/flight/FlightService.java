@@ -3,16 +3,19 @@ package com.flightseat.reservation.flight;
 import com.flightseat.reservation.ReservationException;
 import com.flightseat.reservation.booking.BookingRepository;
 import com.flightseat.reservation.booking.BookingStatus;
+import com.flightseat.reservation.booking.SeatOccupancy;
 import com.flightseat.reservation.web.CreateFlightRequest;
 import com.flightseat.reservation.web.FlightResponse;
 import java.time.Clock;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import lombok.AllArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,31 +32,42 @@ public class FlightService {
 		Instant now = clock.instant();
 		String originCode = normalizeCode(origin);
 		String destinationCode = normalizeCode(destination);
-		return flightRepository.findByDepartureAfterOrderByDepartureAsc(now).stream()
-				.filter(flight -> originCode == null || flight.getOriginAirport().equals(originCode))
-				.filter(flight -> destinationCode == null || flight.getDestinationAirport().equals(destinationCode))
+		Map<Long, Long> occupiedByFlight = bookingRepository
+				.countOccupiedSeatsOnUpcomingFlights(BookingStatus.CONFIRMED, BookingStatus.HELD, now).stream()
+				.collect(Collectors.toMap(SeatOccupancy::flightId, SeatOccupancy::occupied));
+		return flightRepository.findUpcoming(now, originCode, destinationCode).stream()
 				.filter(flight -> date == null || flight.getDeparture().atZone(flight.getOriginZone()).toLocalDate().equals(date))
-				.map(flight -> toResponse(flight, occupiedSeats(flight.getId(), now).size()))
+				.map(flight -> toResponse(flight, occupiedByFlight.getOrDefault(flight.getId(), 0L).intValue()))
 				.toList();
 	}
 
 	@Transactional
 	public FlightResponse create(CreateFlightRequest request) {
 		String flightNumber = flightNumber(request);
+		ZoneId originZone = zone(request.originZone());
+		if (!request.departure().isAfter(clock.instant())) {
+			throw ReservationException.badRequest("Departure must be in the future");
+		}
 		if (flightRepository.existsByFlightNumberIgnoreCase(flightNumber)) {
 			throw ReservationException.conflict("Flight number already exists");
 		}
-		Flight flight = flightRepository.save(Flight.builder()
-				.flightNumber(flightNumber)
-				.originAirport(originAirport(request))
-				.originCity(request.originCity().trim())
-				.destinationAirport(request.destinationAirport().toUpperCase(Locale.ROOT))
-				.destinationCity(request.destinationCity().trim())
-				.departure(request.departure())
-				.originZone(zone(request.originZone()))
-				.seatCapacity(request.seatCapacity())
-				.build());
-		return toResponse(flight, 0);
+		try {
+			Flight flight = flightRepository.saveAndFlush(Flight.builder()
+					.flightNumber(flightNumber)
+					.originAirport(originAirport(request))
+					.originCity(request.originCity().trim())
+					.destinationAirport(request.destinationAirport().toUpperCase(Locale.ROOT))
+					.destinationCity(request.destinationCity().trim())
+					.departure(request.departure())
+					.originZone(originZone)
+					.seatCapacity(request.seatCapacity())
+					.build());
+			return toResponse(flight, 0);
+		} catch (DataIntegrityViolationException exception) {
+			// flight_number is the only unique column besides the id, so a concurrent request inserted the
+			// same number after the check above.
+			throw ReservationException.conflict("Flight number already exists");
+		}
 	}
 
 	@Transactional
@@ -101,12 +115,12 @@ public class FlightService {
 	}
 
 	private static ZoneId zone(String originZone) {
-		try {
-			return ZoneId.of(originZone.trim());
-		}
-		catch (DateTimeException exception) {
+		String id = originZone.trim();
+		// Region ids only: fixed offsets such as "+01:00" have no DST rules and give wrong local dates.
+		if (!ZoneId.getAvailableZoneIds().contains(id)) {
 			throw ReservationException.badRequest("Unknown time zone");
 		}
+		return ZoneId.of(id);
 	}
 
 }

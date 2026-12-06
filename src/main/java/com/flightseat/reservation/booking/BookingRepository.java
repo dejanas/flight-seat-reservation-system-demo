@@ -17,6 +17,16 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 	List<Integer> findOccupiedSeatNumbers(@Param("flightId") Long flightId, @Param("confirmed") BookingStatus confirmed,
 			@Param("held") BookingStatus held, @Param("now") Instant now);
 
+	@Query("""
+			select new com.flightseat.reservation.booking.SeatOccupancy(b.flight.id, count(b))
+			from Booking b
+			where b.flight.departure > :now
+			and (b.status = :confirmed or (b.status = :held and b.holdExpiresAt > :now))
+			group by b.flight.id
+			""")
+	List<SeatOccupancy> countOccupiedSeatsOnUpcomingFlights(@Param("confirmed") BookingStatus confirmed,
+			@Param("held") BookingStatus held, @Param("now") Instant now);
+
 	@Modifying(clearAutomatically = true)
 	@Query("""
 			update Booking b set b.status = :expired

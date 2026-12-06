@@ -15,7 +15,15 @@ public interface FlightRepository extends JpaRepository<Flight, Long> {
 	@Query("select f from Flight f where f.id = :id")
 	Optional<Flight> findByIdForUpdate(@Param("id") Long id);
 
-	List<Flight> findByDepartureAfterOrderByDepartureAsc(Instant departure);
+	@Query("""
+			select f from Flight f
+			where f.departure > :now
+			and (:origin is null or f.originAirport = :origin)
+			and (:destination is null or f.destinationAirport = :destination)
+			order by f.departure asc
+			""")
+	List<Flight> findUpcoming(@Param("now") Instant now, @Param("origin") String origin,
+			@Param("destination") String destination);
 
 	boolean existsByFlightNumberIgnoreCase(String flightNumber);
 
