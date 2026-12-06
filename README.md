@@ -66,4 +66,4 @@ Bookings close 45 minutes before departure, in the origin airport's time zone. A
 
 ## Left out
 
-Seat maps, passenger accounts, authentication, arrival times, and airport records. The flight list returns every upcoming flight in one response. A hold expires after 15 minutes, with no payment step between hold and confirm. The schema is created on startup (`ddl-auto=create-drop`) in PostgreSQL compatibility mode, so it can move to a persistent database later.
+Seat maps, passenger accounts, authentication, arrival times, and airport records. The flight list returns every upcoming flight in one response. A hold expires after 15 minutes, with no payment step between hold and confirm. The schema is created on startup (`ddl-auto=create-drop`) in PostgreSQL compatibility mode, so it can move to a persistent database later. Flight and Booking ids are `Long`; use a UUID only if a booking id becomes a public token.
