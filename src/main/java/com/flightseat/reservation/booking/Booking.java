@@ -16,7 +16,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 @Entity
 @Getter
@@ -41,11 +40,20 @@ public class Booking {
 	@Column(nullable = false)
 	private int seatNumber;
 
-	@Setter
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private BookingStatus status;
 
 	private Instant holdExpiresAt;
+
+	/** Turns a hold into a confirmed booking. The hold deadline no longer applies. */
+	void confirm() {
+		status = BookingStatus.CONFIRMED;
+		holdExpiresAt = null;
+	}
+
+	void cancel() {
+		status = BookingStatus.CANCELLED;
+	}
 
 }

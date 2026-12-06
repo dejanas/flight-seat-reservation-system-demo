@@ -57,17 +57,23 @@ public class BookingService {
 		if (!booking.getHoldExpiresAt().isAfter(now)) {
 			throw ReservationException.conflict("The hold has expired");
 		}
-		booking.setStatus(BookingStatus.CONFIRMED);
+		booking.confirm();
 		return toResponse(booking);
 	}
 
 	@Transactional
 	public void cancel(long bookingId) {
 		Booking booking = lockedBooking(bookingId);
+		Instant now = clock.instant();
+		boolean expiredHold = booking.getStatus() == BookingStatus.HELD && !booking.getHoldExpiresAt().isAfter(now);
+		if (expiredHold) {
+			// Same answer whether or not the expiry job has swept this row yet.
+			throw ReservationException.conflict("The hold has expired");
+		}
 		if (booking.getStatus() != BookingStatus.HELD && booking.getStatus() != BookingStatus.CONFIRMED) {
 			throw ReservationException.conflict("Only a held or confirmed booking can be cancelled");
 		}
-		booking.setStatus(BookingStatus.CANCELLED);
+		booking.cancel();
 	}
 
 	private Booking lockedBooking(long bookingId) {
