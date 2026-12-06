@@ -1,0 +1,105 @@
+package com.flightseat.reservation.booking;
+
+import com.flightseat.reservation.ReservationException;
+import com.flightseat.reservation.flight.Flight;
+import com.flightseat.reservation.flight.FlightRepository;
+import com.flightseat.reservation.web.BookingResponse;
+import com.flightseat.reservation.web.CreateBookingRequest;
+import jakarta.persistence.EntityManager;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
+import lombok.AllArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@AllArgsConstructor
+public class BookingService {
+
+	static final Duration BOOKING_CUTOFF = Duration.ofMinutes(45);
+	static final Duration HOLD_FOR = Duration.ofMinutes(15);
+
+	private final FlightRepository flightRepository;
+	private final BookingRepository bookingRepository;
+	private final Clock clock;
+	private final EntityManager entityManager;
+
+	@Transactional
+	public BookingResponse hold(long flightId, CreateBookingRequest request) {
+		Flight flight = flightRepository.findByIdForUpdate(flightId)
+			.orElseThrow(() -> ReservationException.notFound("Flight not found"));
+		Instant now = clock.instant();
+		if (!now.isBefore(flight.getDeparture().minus(BOOKING_CUTOFF))) {
+			throw ReservationException.conflict("Bookings close 45 minutes before departure");
+		}
+		int seatNr = getNextSeatNumber(flight, now);
+		Booking booking = bookingRepository.save(Booking.builder()
+				.flight(flight)
+				.passengerName(request.passengerName().trim())
+				.passengerEmail(request.passengerEmail().trim())
+				.seatNumber(seatNr)
+				.status(BookingStatus.HELD)
+				.holdExpiresAt(now.plus(HOLD_FOR))
+				.build());
+		return toResponse(booking);
+	}
+
+	@Transactional
+	public BookingResponse confirm(long bookingId) {
+		Booking booking = lockedBooking(bookingId);
+		Instant now = clock.instant();
+		if (booking.getStatus() != BookingStatus.HELD) {
+			throw ReservationException.conflict("Only a held booking can be confirmed");
+		}
+		if (!booking.getHoldExpiresAt().isAfter(now)) {
+			throw ReservationException.conflict("The hold has expired");
+		}
+		booking.setStatus(BookingStatus.CONFIRMED);
+		return toResponse(booking);
+	}
+
+	@Transactional
+	public void cancel(long bookingId) {
+		Booking booking = lockedBooking(bookingId);
+		if (booking.getStatus() != BookingStatus.HELD && booking.getStatus() != BookingStatus.CONFIRMED) {
+			throw ReservationException.conflict("Only a held or confirmed booking can be cancelled");
+		}
+		booking.setStatus(BookingStatus.CANCELLED);
+	}
+
+	private Booking lockedBooking(long bookingId) {
+		Booking booking = bookingRepository.findById(bookingId)
+			.orElseThrow(() -> ReservationException.notFound("Booking not found"));
+		flightRepository.findByIdForUpdate(booking.getFlight().getId())
+				.orElseThrow(() -> ReservationException.notFound("Flight not found"));
+		entityManager.refresh(booking);
+		return booking;
+	}
+
+	private int getNextSeatNumber(Flight flight, Instant now) {
+		Set<Integer> taken = new HashSet<>(bookingRepository.findOccupiedSeatNumbers(flight.getId(), BookingStatus.CONFIRMED,
+				BookingStatus.HELD, now));
+		for (int seat = 1; seat <= flight.getSeatCapacity(); seat++) {
+			if (!taken.contains(seat)) {
+				return seat;
+			}
+		}
+		throw ReservationException.conflict("No seats available");
+	}
+
+	private static BookingResponse toResponse(Booking booking) {
+		return new BookingResponse(
+				booking.getId(),
+				booking.getFlight().getId(),
+				booking.getPassengerName(),
+				booking.getPassengerEmail(),
+				booking.getSeatNumber(),
+				booking.getStatus(),
+				booking.getHoldExpiresAt()
+			);
+	}
+
+}

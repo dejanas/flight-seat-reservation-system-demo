@@ -1,28 +1,28 @@
 package com.flightseat.reservation.flight;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import lombok.AllArgsConstructor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
 @Component
+@AllArgsConstructor
 public class FlightSeeder implements ApplicationRunner {
 
-	private final FlightRepository flights;
-
-	public FlightSeeder(FlightRepository flights) {
-		this.flights = flights;
-	}
+	private final FlightRepository flightRepository;
+	private final Clock clock;
 
 	@Override
 	public void run(ApplicationArguments args) {
-		if (flights.count() > 0) {
+		if (flightRepository.count() > 0) {
 			return;
 		}
-		Instant now = Instant.now();
-		flights.save(Flight.builder()
+		Instant now = clock.instant();
+		flightRepository.save(Flight.builder()
 				.flightNumber("FS100")
 				.originAirport("DUB")
 				.originCity("Dublin")
@@ -32,7 +32,7 @@ public class FlightSeeder implements ApplicationRunner {
 				.originZone(ZoneId.of("Europe/Dublin"))
 				.seatCapacity(4)
 				.build());
-		flights.save(Flight.builder()
+		flightRepository.save(Flight.builder()
 				.flightNumber("FS200")
 				.originAirport("JFK")
 				.originCity("New York")
