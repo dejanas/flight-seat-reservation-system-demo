@@ -1,43 +1,69 @@
 # flight-seat-reservation-system-demo
 
-Simplified backend application for flight seat reservation system.
+Spring Boot API for holding, confirming, and cancelling flight seats. Java 21, JPA, and an in-memory H2 database. Data is dropped when the process stops.
 
-## Simplifications and extensions
+## Run
 
-The demo leaves out parts of a production reservation system on purpose. Each note says what was simplified and how the same idea could be extended.
+Requires JDK 21.
 
-### Seats
+```
+.\mvnw.cmd spring-boot:run
+```
 
-A flight stores only `seatCapacity`. A booking stores a `seatNumber`. There is no seat map, cabin, row, or seat entity.
+On macOS or Linux, `./mvnw spring-boot:run`. The API listens on port 8080.
 
-A fuller model would give each seat its own record (cabin, row, position) and treat availability as a property of that seat.
+- Swagger UI: http://localhost:8080/swagger-ui.html
+- H2 console: http://localhost:8080/h2-console — JDBC URL `jdbc:h2:mem:flightseat`, user `sa`, empty password
 
-### Passengers
+Startup seeds two flights when the database is empty: **FS100** Dublin (DUB) to London (LHR), and **FS200** New York (JFK) to Dublin (DUB).
 
-A booking stores `passengerName` and `passengerEmail` directly. There is no passenger or account entity, and no authentication.
+### Tests
 
-Those fields could move onto a passenger (or user) that a booking references, with login and a history of that person's bookings.
+```
+.\mvnw.cmd test
+```
 
-### Schedule and airports
+### Docker
 
-A flight has one `departure` instant, the origin `ZoneId`, airport codes, and city names as strings. There is no arrival time, duration, destination time zone, or airport entity.
+The image builds the jar, then runs it on a Java 21 JRE. H2 stays in memory, so each container start is empty again.
 
-The schedule could add arrival and block time, and airport codes could point at an airport record that owns the city and time zone.
+```
+docker build -t flight-seat-reservation .
+docker run --rm -p 8080:8080 flight-seat-reservation
+```
 
-### Holds
+Stop the container with Ctrl+C.
 
-`BookingStatus` includes `HELD` and `EXPIRED`, and a booking can store `holdExpiresAt`. Nothing yet releases a hold when that instant passes.
+## Booking rules
 
-A scheduled job (or a check at read and write time) could expire holds and free the seat. Payment and ticketing could sit between `HELD` and `CONFIRMED`.
+Bookings close 45 minutes before departure, in the origin airport's time zone. A new booking holds the lowest free seat for 15 minutes. The insert locks the flight row, so two requests cannot take the same seat. Confirming a hold does not apply the 45-minute cutoff again. Cancelling a held or confirmed booking frees the seat. Deleting a flight is refused while a held or confirmed booking remains.
 
-### Database
+`/admin` routes are not authenticated. Validation failures are 400, unknown ids are 404, and rule violations are 409. Errors use `application/problem+json`.
 
-The app uses an in-memory H2 database with `ddl-auto=create-drop`. Data disappears when the process stops. The JDBC URL already runs H2 in PostgreSQL compatibility mode. Two flights are seeded on startup when the database is empty.
+## Endpoints
 
-The same schema can run against a persistent PostgreSQL database, with migrations instead of `create-drop`, and with flights loaded from an external source instead of `FlightSeeder`.
+- `GET /flights` lists flights that have not departed. Optional filters: `date` (origin-local departure date), `origin`, `destination` (airport codes).
+- `POST /flights/{id}/bookings` holds a seat. Body: `passengerName`, `passengerEmail`.
+- `POST /bookings/{id}/confirm` confirms a hold.
+- `DELETE /bookings/{id}` cancels a held or confirmed booking.
+- `POST /admin/flights` creates a flight.
+- `DELETE /admin/flights/{id}` removes a flight with no active booking.
 
-### Identifiers
+`departure` is a UTC instant. `originZone` is what turns that instant into local time. Airport codes are three letters, and flight numbers must be unique. A Dublin departure of 14:30 in June, with bookings closing at 13:45 Dublin time:
 
-`Flight` and `Booking` use `GenerationType.IDENTITY`. That matches an H2 demo: a simple schema, ids that are never shown as a security boundary, and no insert batching to protect.
+```json
+{
+  "flightNumber": "FS300",
+  "originAirport": "DUB",
+  "originCity": "Dublin",
+  "destinationAirport": "LHR",
+  "destinationCity": "London",
+  "departure": "2026-06-15T13:30:00Z",
+  "originZone": "Europe/Dublin",
+  "seatCapacity": 4
+}
+```
 
-If this moves to PostgreSQL and bookings are inserted in bursts, switch those two ids to `SEQUENCE` with an `allocationSize` that matches the sequence increment. Keep `Long`. Add a UUID only if a booking id becomes a public token.
+## Left out
+
+Seat maps, passenger accounts, authentication, arrival times, and airport records. The flight list returns every upcoming flight in one response. A hold expires after 15 minutes, with no payment step between hold and confirm. The schema is created on startup (`ddl-auto=create-drop`) in PostgreSQL compatibility mode, so it can move to a persistent database later.
