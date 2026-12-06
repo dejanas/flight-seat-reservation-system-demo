@@ -1,8 +1,12 @@
 package com.flightseat.reservation;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,7 +18,10 @@ import com.flightseat.reservation.booking.BookingRepository;
 import com.flightseat.reservation.booking.BookingService;
 import com.flightseat.reservation.booking.BookingStatus;
 import com.flightseat.reservation.booking.HoldExpiryJob;
+import com.flightseat.reservation.flight.FlightRepository;
+import com.flightseat.reservation.flight.FlightService;
 import com.flightseat.reservation.web.CreateBookingRequest;
+import com.flightseat.reservation.web.CreateFlightRequest;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Clock;
 import java.time.Duration;
@@ -60,6 +67,12 @@ class ReservationApiTest {
 
 	@Autowired
 	private BookingService bookingService;
+
+	@Autowired
+	private FlightService flightService;
+
+	@Autowired
+	private FlightRepository flightRepository;
 
 	@Autowired
 	private BookingRepository bookingRepository;
@@ -204,8 +217,250 @@ class ReservationApiTest {
 		postBooking(999_999, "Ada", "ada@example.com").andExpect(status().isNotFound());
 	}
 
+	@Test
+	void rejectsADuplicateFlightNumberIgnoringCase() throws Exception {
+		createFlight("EI500", 1);
+
+		postFlight("ei500", "DUB", "LHR", EVENING, "Europe/Dublin", 1).andExpect(status().isConflict());
+	}
+
+	@Test
+	void concurrentFlightCreationWithTheSameNumberYieldsOneFlight() throws Exception {
+		CreateFlightRequest request = new CreateFlightRequest("EI501", "DUB", "Dublin", "LHR", "London", EVENING,
+				"Europe/Dublin", 2);
+		Action create = () -> flightService.create(request);
+
+		// Any exception other than ReservationException (such as a raw constraint violation) fails the test.
+		List<Boolean> outcomes = race(create, create, create, create);
+
+		assertEquals(1, outcomes.stream().filter(created -> created).count());
+		assertEquals(1, flightRepository.findAll().stream()
+				.filter(flight -> flight.getFlightNumber().equals("EI501")).count());
+	}
+
+	@Test
+	void rejectsInvalidFlights() throws Exception {
+		postFlight("EI510", "DUB", "LHR", EVENING, "Mars/Olympus", 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("Unknown time zone"));
+		postFlight("EI510", "DUB", "LHR", EVENING, "+01:00", 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("Unknown time zone"));
+		postFlight("EI510", "D1B", "LHR", EVENING, "Europe/Dublin", 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[?(@.field == 'originAirport')]").isNotEmpty());
+		postFlight("EI510", "DUB", "L R", EVENING, "Europe/Dublin", 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[?(@.field == 'destinationAirport')]").isNotEmpty());
+		postFlight("EI510", "DUB", "LHR", NOON, "Europe/Dublin", 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("Departure must be in the future"));
+		postFlight("EI510", "DUB", "LHR", NOON.minus(Duration.ofHours(1)), "Europe/Dublin", 1)
+				.andExpect(status().isBadRequest());
+		postFlight("EI510", "DUB", "LHR", EVENING, "Europe/Dublin", 0)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[?(@.field == 'seatCapacity')]").isNotEmpty());
+		postFlight("EI510", "DUB", "LHR", EVENING, "Europe/Dublin", CreateFlightRequest.MAX_SEATS + 1)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[?(@.field == 'seatCapacity')]").isNotEmpty());
+		assertTrue(flightRepository.findAll().stream().noneMatch(flight -> flight.getFlightNumber().equals("EI510")));
+	}
+
+	@Test
+	void rejectsOverlongPassengerFields() throws Exception {
+		long flightId = createFlight("EI511", 1);
+
+		postBooking(flightId, "x".repeat(101), "ada@example.com")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[?(@.field == 'passengerName')]").isNotEmpty());
+	}
+
+	@Test
+	void rejectsCancellingTwiceAndConfirmingACancelledBooking() throws Exception {
+		long flightId = createFlight("EI512", 1);
+		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
+
+		cancel(bookingId).andExpect(status().isNoContent());
+
+		cancel(bookingId).andExpect(status().isConflict());
+		confirm(bookingId).andExpect(status().isConflict());
+		assertEquals(BookingStatus.CANCELLED, bookingStatus(bookingId));
+	}
+
+	@Test
+	void cancellingAnExpiredHoldIsRefusedBeforeAndAfterTheExpiryJob() throws Exception {
+		long flightId = createFlight("EI513", 1);
+		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
+		setClock(NOON.plus(HOLD_FOR));
+
+		cancel(bookingId).andExpect(status().isConflict());
+		assertEquals(BookingStatus.HELD, bookingStatus(bookingId));
+
+		holdExpiryJob.expireDueHolds();
+
+		cancel(bookingId).andExpect(status().isConflict());
+		assertEquals(BookingStatus.EXPIRED, bookingStatus(bookingId));
+	}
+
+	@Test
+	void aConfirmedBookingHasNoHoldDeadline() throws Exception {
+		long flightId = createFlight("EI514", 1);
+		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
+
+		MvcResult result = confirm(bookingId).andExpect(status().isOk()).andReturn();
+
+		assertNull(JsonPath.<Object>read(result.getResponse().getContentAsString(), "$.holdExpiresAt"));
+		assertNull(bookingRepository.findById(bookingId).orElseThrow().getHoldExpiresAt());
+	}
+
+	@Test
+	void assignsTheLowestFreeSeatAndReusesGaps() throws Exception {
+		long flightId = createFlight("EI520", 3);
+		long first = bookingId(book(flightId, "a@example.com").andExpect(status().isCreated())
+				.andExpect(jsonPath("$.seatNumber").value(1)).andReturn());
+		long second = bookingId(book(flightId, "b@example.com").andExpect(status().isCreated())
+				.andExpect(jsonPath("$.seatNumber").value(2)).andReturn());
+		book(flightId, "c@example.com").andExpect(status().isCreated()).andExpect(jsonPath("$.seatNumber").value(3));
+		book(flightId, "d@example.com").andExpect(status().isConflict());
+
+		cancel(second).andExpect(status().isNoContent());
+
+		book(flightId, "e@example.com").andExpect(status().isCreated()).andExpect(jsonPath("$.seatNumber").value(2));
+		cancel(first).andExpect(status().isNoContent());
+		book(flightId, "f@example.com").andExpect(status().isCreated()).andExpect(jsonPath("$.seatNumber").value(1));
+	}
+
+	@Test
+	void filtersFlightsByOriginAndDestination() throws Exception {
+		Instant departure = localDeparture("Europe/Dublin");
+		createFlight("EI530", "QQA", "QQB", "Europe/Dublin", departure, 1);
+		createFlight("EI531", "QQA", "QQC", "Europe/Dublin", departure, 1);
+		createFlight("EI532", "QQD", "QQB", "Europe/Dublin", departure, 1);
+
+		list("QQA", null, null).andExpect(jsonPath("$[*].flightNumber", containsInAnyOrder("EI530", "EI531")));
+		list("qqa", "qqc", null).andExpect(jsonPath("$[*].flightNumber", contains("EI531")));
+		list(null, "QQB", null).andExpect(jsonPath("$[*].flightNumber", containsInAnyOrder("EI530", "EI532")));
+		list("QQA", "QQD", null).andExpect(jsonPath("$", empty()));
+		list("QQA", null, TRAVEL_DATE).andExpect(jsonPath("$", hasSize(2)));
+	}
+
+	@Test
+	void listsAvailabilityWithoutCountingCancelledOrExpiredHolds() throws Exception {
+		Instant departure = localDeparture("Europe/Dublin");
+		long flightId = createFlight("EI533", "QQE", "QQF", "Europe/Dublin", departure, 3);
+		createFlight("EI534", "QQE", "QQF", "Europe/Dublin", departure, 2);
+		long cancelled = bookingId(book(flightId, "a@example.com").andExpect(status().isCreated()).andReturn());
+		long confirmed = bookingId(book(flightId, "b@example.com").andExpect(status().isCreated()).andReturn());
+		confirm(confirmed).andExpect(status().isOk());
+		cancel(cancelled).andExpect(status().isNoContent());
+		book(flightId, "c@example.com").andExpect(status().isCreated());
+
+		list("QQE", "QQF", null)
+				.andExpect(jsonPath("$[?(@.flightNumber == 'EI533')].seatsAvailable", contains(1)))
+				.andExpect(jsonPath("$[?(@.flightNumber == 'EI534')].seatsAvailable", contains(2)));
+
+		setClock(NOON.plus(HOLD_FOR));
+
+		list("QQE", "QQF", null)
+				.andExpect(jsonPath("$[?(@.flightNumber == 'EI533')].seatsAvailable", contains(2)));
+	}
+
+	@Test
+	void filtersByTheOriginLocalDateAcrossTheUtcMidnight() throws Exception {
+		// 22:00 on 15 June in New York is already 16 June in UTC.
+		Instant departure = TRAVEL_DATE.plusDays(1).atTime(2, 0).atZone(ZoneOffset.UTC).toInstant();
+		createFlight("EI535", "QQG", "QQH", "America/New_York", departure, 1);
+
+		list("QQG", null, TRAVEL_DATE).andExpect(jsonPath("$[*].flightNumber", contains("EI535")));
+		list("QQG", null, TRAVEL_DATE.plusDays(1)).andExpect(jsonPath("$", empty()));
+	}
+
+	@Test
+	void aFlightDeletedWhileBeingBookedLeavesNoOrphanBooking() throws Exception {
+		long flightId = createFlight("EI540", 2);
+		CreateBookingRequest passenger = new CreateBookingRequest("Passenger", "p@example.com");
+
+		List<Boolean> outcomes = race(() -> bookingService.hold(flightId, passenger), () -> flightService.delete(flightId));
+
+		boolean held = outcomes.get(0);
+		boolean deleted = outcomes.get(1);
+		assertTrue(held ^ deleted, "exactly one of hold and delete may win");
+		assertEquals(held, flightRepository.existsById(flightId));
+		assertEquals(held ? 1 : 0, bookingRepository.findAll().stream()
+				.filter(booking -> booking.getFlight().getId().equals(flightId)).count());
+	}
+
+	@Test
+	void confirmAndCancelRacingOnOneHoldAlwaysEndCancelled() throws Exception {
+		long flightId = createFlight("EI541", 1);
+		long bookingId = bookingId(book(flightId, "ada@example.com").andExpect(status().isCreated()).andReturn());
+
+		List<Boolean> outcomes = race(() -> bookingService.confirm(bookingId), () -> bookingService.cancel(bookingId));
+
+		assertTrue(outcomes.get(1), "cancel works on both a held and a confirmed booking");
+		assertEquals(BookingStatus.CANCELLED, bookingStatus(bookingId));
+		assertEquals(List.of(), occupiedSeats(flightId));
+	}
+
 	private void setClock(Instant instant) {
 		when(clock.instant()).thenReturn(instant);
+	}
+
+	@FunctionalInterface
+	private interface Action {
+
+		void run() throws Exception;
+
+	}
+
+	/**
+	 * Starts every action on its own thread behind a barrier and reports whether each one succeeded. A
+	 * {@link ReservationException} counts as a refusal; any other exception fails the test.
+	 */
+	private static List<Boolean> race(Action... actions) throws Exception {
+		try (ExecutorService executor = Executors.newFixedThreadPool(actions.length)) {
+			CyclicBarrier barrier = new CyclicBarrier(actions.length);
+			List<Future<Boolean>> futures = java.util.Arrays.stream(actions)
+					.map(action -> executor.submit((Callable<Boolean>) () -> {
+						barrier.await(5, TimeUnit.SECONDS);
+						try {
+							action.run();
+							return true;
+						}
+						catch (ReservationException exception) {
+							return false;
+						}
+					}))
+					.toList();
+			List<Boolean> outcomes = new java.util.ArrayList<>();
+			for (Future<Boolean> future : futures) {
+				outcomes.add(future.get(10, TimeUnit.SECONDS));
+			}
+			return outcomes;
+		}
+	}
+
+	private ResultActions list(String origin, String destination, LocalDate date) throws Exception {
+		var request = get("/flights");
+		if (origin != null) {
+			request = request.param("origin", origin);
+		}
+		if (destination != null) {
+			request = request.param("destination", destination);
+		}
+		if (date != null) {
+			request = request.param("date", date.toString());
+		}
+		return mockMvc.perform(request).andExpect(status().isOk());
+	}
+
+	private ResultActions postFlight(String number, String origin, String destination, Instant departure, String zone,
+			int seats) throws Exception {
+		return mockMvc.perform(post("/admin/flights")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"flightNumber":"%s","originAirport":"%s","originCity":"City","destinationAirport":"%s","destinationCity":"London","departure":"%s","originZone":"%s","seatCapacity":%d}
+						""".formatted(number, origin, destination, departure, zone, seats)));
 	}
 
 	private ResultActions book(long flightId, String email) throws Exception {
@@ -241,11 +496,12 @@ class ReservationApiTest {
 	}
 
 	private long createFlight(String number, String origin, String zone, Instant departure, int seats) throws Exception {
-		MvcResult result = mockMvc.perform(post("/admin/flights")
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("""
-						{"flightNumber":"%s","originAirport":"%s","originCity":"City","destinationAirport":"LHR","destinationCity":"London","departure":"%s","originZone":"%s","seatCapacity":%d}
-						""".formatted(number, origin, departure, zone, seats)))
+		return createFlight(number, origin, "LHR", zone, departure, seats);
+	}
+
+	private long createFlight(String number, String origin, String destination, String zone, Instant departure,
+			int seats) throws Exception {
+		MvcResult result = postFlight(number, origin, destination, departure, zone, seats)
 				.andExpect(status().isCreated())
 				.andReturn();
 		return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.id")).longValue();
