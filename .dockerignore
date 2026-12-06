@@ -1,0 +1,8 @@
+.git
+.github
+.idea
+.vscode
+.cursor
+target
+*.iml
+*.md
